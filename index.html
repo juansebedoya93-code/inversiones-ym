@@ -614,6 +614,7 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
     <label class="font-semibold">Fecha:</label>
     <input type="date" id="fecha-pagos" onchange="renderPagos()" class="p-2 border rounded" />
     <button onclick="document.getElementById('fecha-pagos').valueAsDate = new Date(); renderPagos();" class="bg-slate-600 text-white px-3 py-2 rounded text-sm">Hoy</button>
+    <button onclick="abrirListadoPagos()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-2 rounded text-sm font-semibold">📋 Pegar listado de pagos</button>
     <div id="resumen-dia" class="ml-auto font-semibold text-slate-700"></div>
   </div>
   <!-- Filtros tipo cobro -->
@@ -1412,6 +1413,53 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
   </div>
 </div>
 
+<!-- ============ MODAL LISTADO DE PAGOS ============ -->
+<div id="modal-listado" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);display:none;align-items:flex-start;justify-content:center;z-index:9999;padding:1rem;overflow-y:auto">
+  <div class="bg-white rounded-lg shadow-2xl w-full max-w-5xl my-4">
+    <div class="bg-emerald-700 text-white p-4 rounded-t-lg flex justify-between items-center">
+      <h3 class="text-xl font-bold">📋 Registrar pagos desde un listado</h3>
+      <button onclick="cerrarModal('modal-listado')" class="text-2xl hover:text-red-300">×</button>
+    </div>
+    <div class="p-5 space-y-3">
+      <div id="listado-paso1">
+        <p class="text-sm text-slate-600 mb-2">Pega el listado tal cual lo tienes. Si trae fechas como título (<code>*MIÉRCOLES 18-FEBRERO</code>), cada pago queda con su fecha. Los que no tengan fecha quedan con la fecha de abajo. Los valores sin ceros se completan solos (45 = $45.000).</p>
+        <textarea id="listado-texto" rows="12" class="w-full p-2 border rounded font-mono text-sm" placeholder="*MIÉRCOLES 18-FEBRERO&#10;1. Alba 70&#10;2. Mayra 45&#10;3. Sr. Sergio 45"></textarea>
+        <div class="flex gap-3 items-end flex-wrap mt-2">
+          <div>
+            <label class="block text-sm font-semibold mb-1">Fecha para pagos sin fecha</label>
+            <input type="date" id="listado-fecha" class="p-2 border rounded" />
+          </div>
+          <button onclick="revisarListadoPagos()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-5 py-2 rounded font-semibold ml-auto">🔍 Revisar</button>
+        </div>
+      </div>
+      <div id="listado-paso2" class="hidden">
+        <div id="listado-resumen" class="mb-3"></div>
+        <div class="overflow-x-auto border rounded">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-200 text-slate-700">
+              <tr>
+                <th class="p-2 text-center">✔</th>
+                <th class="p-2 text-center">#</th>
+                <th class="p-2 text-left">Fecha</th>
+                <th class="p-2 text-left">Escrito</th>
+                <th class="p-2 text-left">Cliente</th>
+                <th class="p-2 text-left">Préstamo</th>
+                <th class="p-2 text-right">Valor</th>
+                <th class="p-2 text-left">Revisión</th>
+              </tr>
+            </thead>
+            <tbody id="listado-tabla"></tbody>
+          </table>
+        </div>
+        <div class="flex gap-2 justify-between pt-3 mt-3 border-t flex-wrap">
+          <button onclick="document.getElementById('listado-paso2').classList.add('hidden'); document.getElementById('listado-paso1').classList.remove('hidden');" class="bg-slate-400 text-white px-4 py-2 rounded">← Volver a editar el listado</button>
+          <button id="btn-listado-registrar" onclick="registrarListadoPagos()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-5 py-2 rounded font-bold">✅ Registrar pagos</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- ============ FIREBASE SDK Y LÓGICA ============ -->
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
@@ -1783,7 +1831,7 @@ document.addEventListener('wheel', function(e) {
 
 document.addEventListener('keydown', function(e) {
   if (e.key !== 'Escape') return;
-  const modales = ['modal-detalle','modal-prestamo','modal-cliente','modal-pago','modal-gasto','modal-desglose','modal-editar-prestamo','modal-papeleria','modal-fusion'];
+  const modales = ['modal-detalle','modal-prestamo','modal-cliente','modal-pago','modal-gasto','modal-desglose','modal-editar-prestamo','modal-papeleria','modal-fusion','modal-listado'];
   modales.forEach(id => {
     const el = document.getElementById(id);
     if (el && !el.classList.contains('hidden')) {
@@ -3591,6 +3639,242 @@ document.getElementById('form-pago').addEventListener('submit', async (e) => {
 });
 
 // ============================================================
+// LISTADO DE PAGOS: pegar un listado y registrar todos los pagos de una vez
+// ============================================================
+const MESES_LISTADO={enero:1,febrero:2,marzo:3,abril:4,mayo:5,junio:6,julio:7,agosto:8,septiembre:9,setiembre:9,octubre:10,noviembre:11,diciembre:12,
+  ene:1,feb:2,mar:3,abr:4,may:5,jun:6,jul:7,ago:8,sep:9,sept:9,oct:10,nov:11,dic:12};
+function normNombre(t) {
+  return (t||'').toString().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'')
+    .replace(/[^a-z0-9ñ\s]/g,' ').replace(/\b(sr|sra|srta|senor|senora|don|dona|la|el)\b/g,' ').replace(/\s+/g,' ').trim();
+}
+function escL(t){ return (t||'').toString().replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+function prestamosActivosDe(clienteId) {
+  return estado.prestamos.filter(p=>p.clienteId===clienteId && p.estado!=='renovado' && ['activo','mora'].includes(estadoPrestamo(p)))
+    .sort((a,b)=>(a.fechaDesembolso||'').localeCompare(b.fechaDesembolso||''));
+}
+function saldoDe(p){ return Math.max(0,(p.totalAPagar||0)-(p.cuotas||[]).reduce((s,c)=>s+(c.montoPagado||0),0)); }
+
+function leerFechaTitulo(linea) {
+  const t=linea.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/^[\s*#\-_]+/,'').trim();
+  const m=t.match(/^(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)?[\s,]*(\d{1,2})\s*(?:de\s+)?[-\/.\s]\s*(?:de\s+)?([a-z]+|\d{1,2})(?:\s*(?:de\s+)?[-\/.\s]\s*(\d{2,4}))?\s*$/);
+  if(!m) return null;
+  const dia=parseInt(m[1]);
+  const mes=/^\d+$/.test(m[2])?parseInt(m[2]):MESES_LISTADO[m[2]];
+  if(!mes||dia<1||dia>31||mes>12) return null;
+  const hoyS=hoy(); let anio=m[3]?parseInt(m[3]):parseInt(hoyS.slice(0,4));
+  if(anio<100) anio+=2000;
+  let f=`${anio}-${String(mes).padStart(2,'0')}-${String(dia).padStart(2,'0')}`;
+  if(!m[3] && f>hoyS) f=`${anio-1}${f.slice(4)}`; // sin año y en el futuro: es del año pasado
+  return f;
+}
+
+function leerListado(texto, fechaDefecto) {
+  const filas=[]; let fecha=fechaDefecto;
+  texto.split(/\r?\n/).forEach(linea=>{
+    const l=linea.replace(/\t/g,' ').trim();
+    if(!l) return;
+    const ft=leerFechaTitulo(l);
+    if(ft){ fecha=ft; return; }
+    // Quitar numeración: "1.", "1)", "1 -", "-", "•"
+    let resto=l.replace(/^\s*(?:\d{1,3}\s*[.)\-:]\s*|[-•*]\s*)/,'').trim();
+    // El valor es el último número de la línea
+    const mv=resto.match(/(\$?\s*\d[\d.,]*)\s*(?:mil|k)?\s*$/i);
+    if(!mv){ filas.push({fecha, texto:l, nombre:resto, monto:0, error:'No encontré el valor'}); return; }
+    let num=mv[1].replace(/[$\s]/g,'');
+    // 45.000 / 45,000 → 45000 ; 1.5 → 1.5
+    if(/^\d{1,3}([.,]\d{3})+$/.test(num)) num=num.replace(/[.,]/g,''); else num=num.replace(',','.');
+    let monto=parseFloat(num)||0;
+    if(monto>0 && monto<1000) monto=Math.round(monto*1000);
+    const nombre=resto.slice(0,mv.index).replace(/[-:=$]+\s*$/,'').trim();
+    filas.push({fecha, texto:l, nombre, monto});
+  });
+  return filas;
+}
+
+function buscarClienteListado(nombre) {
+  const n=normNombre(nombre);
+  if(!n) return {tipo:'ninguno', candidatos:[]};
+  const conPrestamo=estado.clientes.filter(c=>prestamosActivosDe(c.id).length>0);
+  // 1. Apodo guardado
+  const porAlias=estado.clientes.filter(c=>(c.aliasPagos||[]).includes(n));
+  if(porAlias.length===1) return {tipo:'alias', cliente:porAlias[0], candidatos:porAlias};
+  // 2. Nombre exacto
+  const exactos=conPrestamo.filter(c=>normNombre(c.nombre)===n);
+  if(exactos.length===1) return {tipo:'exacto', cliente:exactos[0], candidatos:exactos};
+  // 3. Todas las palabras escritas aparecen en el nombre (como palabra o inicio de palabra)
+  const palabras=n.split(' ');
+  const parecidos=conPrestamo.filter(c=>{ const pn=normNombre(c.nombre).split(' '); return palabras.every(w=>pn.some(x=>x===w||x.startsWith(w))); });
+  if(parecidos.length===1) return {tipo:'parecido', cliente:parecidos[0], candidatos:parecidos};
+  if(parecidos.length>1) return {tipo:'varios', candidatos:parecidos};
+  // 4. Cliente que existe pero no tiene préstamo activo
+  const sinPrest=estado.clientes.filter(c=>{ const pn=normNombre(c.nombre).split(' '); return palabras.every(w=>pn.some(x=>x===w||x.startsWith(w))); });
+  if(sinPrest.length) return {tipo:'sin_prestamo', candidatos:sinPrest};
+  return {tipo:'ninguno', candidatos:[]};
+}
+
+window._listado=[];
+window.abrirListadoPagos = function() {
+  document.getElementById('listado-paso1').classList.remove('hidden');
+  document.getElementById('listado-paso2').classList.add('hidden');
+  document.getElementById('listado-fecha').value=document.getElementById('fecha-pagos')?.value||hoy();
+  abrirModal('modal-listado');
+  setTimeout(()=>document.getElementById('listado-texto').focus(),50);
+};
+
+window.revisarListadoPagos = function() {
+  const texto=document.getElementById('listado-texto').value;
+  if(!texto.trim()) return alert('Pega el listado primero');
+  const fechaDef=document.getElementById('listado-fecha').value||hoy();
+  const filas=leerListado(texto, fechaDef);
+  if(!filas.length) return alert('No encontré pagos en el listado');
+  window._listado=filas.map((f,i)=>{
+    const r=buscarClienteListado(f.nombre);
+    const fila={...f, i, coincidencia:r.tipo, candidatos:r.candidatos.map(c=>c.id), clienteId:r.cliente?.id||'', manual:false, incluir:!f.error};
+    fila.prestamoId=fila.clienteId?(prestamosActivosDe(fila.clienteId)[0]?.id||''):'';
+    return fila;
+  });
+  document.getElementById('listado-paso1').classList.add('hidden');
+  document.getElementById('listado-paso2').classList.remove('hidden');
+  pintarListado();
+};
+
+function revisionFila(f, usoPorPrestamo) {
+  if(f.error) return {ok:false, txt:'❌ '+f.error};
+  if(!f.clienteId) {
+    if(f.coincidencia==='varios') return {ok:false, txt:'⚠️ Hay varios clientes parecidos: escoge cuál'};
+    if(f.coincidencia==='sin_prestamo') return {ok:false, txt:'⚠️ El cliente no tiene préstamo activo'};
+    return {ok:false, txt:'⚠️ No encontré el cliente: escógelo'};
+  }
+  if(!f.prestamoId) return {ok:false, txt:'❌ Este cliente no tiene préstamo activo'};
+  if(!(f.monto>0)) return {ok:false, txt:'❌ Valor inválido'};
+  const p=estado.prestamos.find(x=>x.id===f.prestamoId);
+  if(usoPorPrestamo[f.prestamoId]>saldoDe(p)) return {ok:false, txt:`❌ Entre todos los pagos pasa de lo que debe (${fmt(saldoDe(p))})`};
+  const dup=(p.cuotas||[]).some(c=>c.fechaPago===f.fecha && (c.montoPagado||0)>0);
+  const avisos=[];
+  if(dup) avisos.push('⚠️ Ya tiene un pago registrado ese día');
+  const cli=estado.clientes.find(c=>c.id===f.clienteId);
+  if(cli?.clavo) avisos.push('📌 Cliente clavo');
+  if(f.coincidencia==='parecido' && !f.manual) avisos.push('🔎 Encontrado por parecido');
+  return {ok:true, dup, txt:avisos.length?avisos.join(' · '):'✅ Listo'};
+}
+
+function pintarListado() {
+  const filas=window._listado;
+  const uso={};
+  filas.forEach(f=>{ if(f.incluir && f.prestamoId && f.monto>0) uso[f.prestamoId]=(uso[f.prestamoId]||0)+f.monto; });
+  const conPrestamo=estado.clientes.filter(c=>prestamosActivosDe(c.id).length>0).sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
+  let listos=0,total=0,problemas=0;
+  const html=filas.map(f=>{
+    const rev=revisionFila(f, uso);
+    if(f.incluir && rev.ok){ listos++; total+=f.monto; }
+    if(f.incluir && !rev.ok) problemas++;
+    const cands=f.candidatos.map(id=>estado.clientes.find(c=>c.id===id)).filter(Boolean);
+    const opciones=`<option value="">— Escoger cliente —</option>`+
+      (cands.length?`<optgroup label="Parecidos">${cands.map(c=>`<option value="${c.id}" ${c.id===f.clienteId?'selected':''}>${escL(c.nombre)}</option>`).join('')}</optgroup>`:'')+
+      `<optgroup label="Todos con préstamo activo">${conPrestamo.map(c=>`<option value="${c.id}" ${c.id===f.clienteId&&!cands.some(x=>x.id===c.id)?'selected':''}>${escL(c.nombre)}</option>`).join('')}</optgroup>`;
+    const prests=f.clienteId?prestamosActivosDe(f.clienteId):[];
+    const selPrest=prests.length>1?`<select onchange="cambiarListado(${f.i},'prestamoId',this.value)" class="p-1 border rounded text-xs">${prests.map(p=>`<option value="${p.id}" ${p.id===f.prestamoId?'selected':''}>${fmt(p.monto)} · debe ${fmt(saldoDe(p))}</option>`).join('')}</select>`:
+      (prests[0]?`<span class="text-xs text-slate-500">debe ${fmt(saldoDe(prests[0]))}</span>`:'');
+    const color=!f.incluir?'opacity:.45;':(rev.ok?(rev.dup?'background:#fffbeb;':''):'background:#fef2f2;');
+    return `<tr class="border-b" style="${color}">
+      <td class="p-2 text-center"><input type="checkbox" ${f.incluir?'checked':''} onchange="cambiarListado(${f.i},'incluir',this.checked)" class="w-4 h-4 accent-emerald-600" /></td>
+      <td class="p-2 text-center text-slate-500">${f.i+1}</td>
+      <td class="p-2 text-xs whitespace-nowrap">${fechaBonita(f.fecha)}</td>
+      <td class="p-2 text-xs text-slate-500">${escL(f.texto)}</td>
+      <td class="p-2"><select onchange="cambiarListado(${f.i},'clienteId',this.value)" class="p-1 border rounded text-sm max-w-[200px]">${opciones}</select></td>
+      <td class="p-2">${selPrest}</td>
+      <td class="p-2 text-right"><input type="number" data-plata value="${f.monto||''}" step="any" onchange="cambiarListado(${f.i},'monto',this.value)" class="p-1 border rounded w-28 text-right font-semibold" /></td>
+      <td class="p-2 text-xs">${rev.txt}</td>
+    </tr>`;
+  }).join('');
+  document.getElementById('listado-tabla').innerHTML=html;
+  document.getElementById('listado-resumen').innerHTML=`<div class="flex gap-3 flex-wrap text-sm">
+    <span class="bg-emerald-50 border border-emerald-300 rounded px-3 py-2">✅ <strong>${listos}</strong> pagos listos · <strong>${fmt(total)}</strong></span>
+    ${problemas?`<span class="bg-red-50 border border-red-300 rounded px-3 py-2">⚠️ <strong>${problemas}</strong> por revisar (corrígelos o desmárcalos)</span>`:''}
+    <span class="text-slate-500 self-center">Si escoges un cliente a mano, la app recuerda ese nombre para la próxima vez.</span>
+  </div>`;
+  const btn=document.getElementById('btn-listado-registrar');
+  btn.disabled=listos===0||problemas>0;
+  btn.className=`px-5 py-2 rounded font-bold text-white ${btn.disabled?'bg-slate-400 cursor-not-allowed':'bg-emerald-700 hover:bg-emerald-800'}`;
+  btn.textContent=`✅ Registrar ${listos} pago${listos===1?'':'s'} (${fmt(total)})`;
+}
+
+window.cambiarListado = function(i, campo, valor) {
+  const f=window._listado[i]; if(!f) return;
+  if(campo==='incluir') f.incluir=valor;
+  if(campo==='monto'){ let m=parseFloat(valor)||0; if(m>0&&m<1000) m=Math.round(m*1000); f.monto=m; }
+  if(campo==='prestamoId') f.prestamoId=valor;
+  if(campo==='clienteId'){
+    f.clienteId=valor; f.manual=true; f.error=null;
+    f.prestamoId=valor?(prestamosActivosDe(valor)[0]?.id||''):'';
+    if(valor && !f.incluir) f.incluir=true;
+  }
+  pintarListado();
+};
+
+// Reparte un pago en las cuotas pendientes (de la más vieja a la más nueva)
+function aplicarPagoCuotas(cuotas, monto, fecha, nota) {
+  let resto=monto;
+  cuotas.sort((a,b)=>a.numero-b.numero).forEach(c=>{
+    if(resto<=0) return;
+    const pendiente=(c.monto||0)-(c.montoPagado||0);
+    if(pendiente<=0) return;
+    const toma=Math.min(pendiente,resto);
+    // Historial de pagos de la cuota (para no perder la fecha de un abono parcial anterior)
+    const previos=Array.isArray(c.pagos)?c.pagos:((c.montoPagado||0)>0&&c.fechaPago?[{fecha:c.fechaPago,monto:c.montoPagado}]:[]);
+    c.pagos=[...previos,{fecha,monto:toma,nota}];
+    c.montoPagado=(c.montoPagado||0)+toma;
+    c.estado=c.montoPagado>=(c.monto||0)?'pagado':'parcial';
+    c.fechaPago=fecha;
+    c.nota=nota;
+    c.registradoPor=estado.user?.uid||null;
+    c.registradoNombre=estado?.nombre||null;
+    c.registradoAt=new Date().toISOString();
+    resto-=toma;
+  });
+  return resto;
+}
+
+window.registrarListadoPagos = async function() {
+  const uso={};
+  window._listado.forEach(f=>{ if(f.incluir && f.prestamoId && f.monto>0) uso[f.prestamoId]=(uso[f.prestamoId]||0)+f.monto; });
+  const aRegistrar=window._listado.filter(f=>f.incluir && revisionFila(f,uso).ok);
+  if(!aRegistrar.length) return;
+  const total=aRegistrar.reduce((s,f)=>s+f.monto,0);
+  if(!confirm(`¿Registrar ${aRegistrar.length} pagos por ${fmt(total)}?`)) return;
+  const btn=document.getElementById('btn-listado-registrar'); btn.disabled=true; btn.textContent='Registrando...';
+  // Agrupar por préstamo y aplicar en orden de fecha
+  const porPrestamo={};
+  aRegistrar.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha)||a.i-b.i).forEach(f=>{ (porPrestamo[f.prestamoId]=porPrestamo[f.prestamoId]||[]).push(f); });
+  let ok=0; const errores=[];
+  for(const pid of Object.keys(porPrestamo)) {
+    const p=estado.prestamos.find(x=>x.id===pid);
+    const cuotas=(p.cuotas||[]).map(c=>({...c}));
+    porPrestamo[pid].forEach(f=>aplicarPagoCuotas(cuotas, f.monto, f.fecha, 'Pago por listado'));
+    try {
+      await updateDoc(doc(dbFS,'prestamos',pid),{cuotas});
+      const cli=estado.clientes.find(c=>c.id===p.clienteId);
+      for(const f of porPrestamo[pid]) {
+        ok++;
+        await auditar('registrar_pago',`Cliente: ${cli?.nombre}, Monto: ${fmt(f.monto)}, Fecha: ${f.fecha} (por listado: "${f.texto}")`);
+      }
+    } catch(e){ errores.push(`${p.clienteNombre||pid}: ${e.message}`); }
+  }
+  // Recordar los nombres escogidos a mano
+  const apodos={};
+  aRegistrar.filter(f=>f.manual).forEach(f=>{
+    const n=normNombre(f.nombre); const cli=estado.clientes.find(c=>c.id===f.clienteId);
+    if(n && cli && n!==normNombre(cli.nombre) && !(cli.aliasPagos||[]).includes(n)) (apodos[cli.id]=apodos[cli.id]||new Set(cli.aliasPagos||[])).add(n);
+  });
+  for(const cid of Object.keys(apodos)) { try { await updateDoc(doc(dbFS,'clientes',cid),{aliasPagos:[...apodos[cid]]}); } catch(e){} }
+  await auditar('pago_listado',`${ok} pagos registrados por listado, total ${fmt(total)}`);
+  cerrarModal('modal-listado');
+  document.getElementById('listado-texto').value='';
+  if(window.renderPagos) window.renderPagos();
+  alert(`✅ ${ok} pagos registrados por ${fmt(total)}${errores.length?'\n\n⚠️ Errores:\n'+errores.join('\n'):''}`);
+};
+
+// ============================================================
 // PAGOS DEL DÍA
 // ============================================================
 let _pagosBuscarTimer = null;
@@ -4364,6 +4648,51 @@ window.exportarExcel = async function() {
 // Inicializar valores por defecto
 document.getElementById('mes-gastos').value = hoy().slice(0,7);
 document.getElementById('fecha-pagos').valueAsDate = new Date();
+</script>
+<script>
+// ============================================================
+// CEROS AUTOMÁTICOS EN CAMPOS DE PLATA
+// Si escribes un valor menor a 1.000 (ej: 10, 40, 1.5) se multiplica por mil (10.000, 40.000, 1.500).
+// Si escribes el valor completo (10000) se queda igual.
+// ============================================================
+(function(){
+  const CAMPOS_PLATA=['pago-monto','prestamo-monto','prestamo-interes-pesos','editar-monto','editar-interes-pesos',
+    'renov-capital','renov-interes-pesos','renov-efectivo-manual','fusion-capital','fusion-interes-pesos','fusion-efectivo-manual',
+    'gasto-monto','papeleria-valor','clavos-monto-abono','sol-monto','sol-interes-pesos','apr-monto','apr-interes-pesos','abono-masivo-monto'];
+  const esPlata=el=>el && el.tagName==='INPUT' && (CAMPOS_PLATA.includes(el.id) || el.hasAttribute('data-plata'));
+  const fmtCO=n=>'$'+Math.round(n).toLocaleString('es-CO');
+  function aviso(el){
+    if(!el.id) return {set textContent(v){}};
+    let h=el.parentNode.querySelector(':scope > .aviso-ceros[data-for="'+el.id+'"]');
+    if(!h){ h=document.createElement('div'); h.className='aviso-ceros'; h.dataset.for=el.id; h.style.cssText='font-size:12px;color:#047857;font-weight:600;margin-top:2px;'; el.insertAdjacentElement('afterend',h); }
+    return h;
+  }
+  function mostrarAviso(el){
+    const v=parseFloat(el.value);
+    const h=aviso(el);
+    h.textContent=(!isNaN(v)&&v>0&&v<1000)?'= '+fmtCO(v*1000):'';
+  }
+  function normalizar(el){
+    const v=parseFloat(el.value);
+    if(!isNaN(v)&&v>0&&v<1000){
+      el.value=Math.round(v*1000);
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+      el.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    const h=el.parentNode.querySelector(':scope > .aviso-ceros[data-for="'+el.id+'"]'); if(h) h.textContent='';
+  }
+  function normalizarTodos(raiz){ (raiz||document).querySelectorAll('input').forEach(el=>{ if(esPlata(el)) normalizar(el); }); }
+  // Permitir escribir "10" o "1.5" sin que el navegador lo rechace por el paso de 100
+  function prepararCampos(){ CAMPOS_PLATA.forEach(id=>{ const el=document.getElementById(id); if(el && el.step!=='any') el.step='any'; }); }
+  document.addEventListener('focusin',e=>{ if(esPlata(e.target)) prepararCampos(); });
+  document.addEventListener('input',e=>{ if(esPlata(e.target)) mostrarAviso(e.target); });
+  document.addEventListener('focusout',e=>{ if(esPlata(e.target)) normalizar(e.target); });
+  // Antes de guardar (clic en cualquier botón o envío de formulario) se completan los ceros
+  document.addEventListener('click',e=>{ if(e.target.closest('button')) normalizarTodos(); },true);
+  document.addEventListener('submit',e=>{ normalizarTodos(e.target); },true);
+  document.addEventListener('keydown',e=>{ if(e.key==='Enter' && esPlata(e.target)) normalizar(e.target); },true);
+  prepararCampos(); setInterval(prepararCampos,2000);
+})();
 </script>
 </body>
 </html>
