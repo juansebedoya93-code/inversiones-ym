@@ -410,6 +410,7 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
       <div class="flex gap-2 mt-1 justify-end">
         <span id="estado-sync" class="text-xs text-emerald-200">🟢 Sincronizado</span>
         <button onclick="exportarExcel()" id="btn-export-excel" class="hidden bg-green-700 hover:bg-green-800 px-2 py-1 rounded text-xs">📊 Exportar Excel</button>
+        <button onclick="actualizarPantalla()" title="Actualizar" class="bg-emerald-700 hover:bg-emerald-800 px-2 py-1 rounded text-xs">🔄 Actualizar</button>
         <button onclick="logout()" class="bg-emerald-950 hover:bg-red-700 px-2 py-1 rounded text-xs">Salir</button>
       </div>
     </div>
@@ -466,8 +467,6 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
     </table>
   </div>
 
-
-  <div id="cierre-caja" class="mt-6 bg-white rounded-lg shadow p-5 border-t-4 border-green-500"></div>
 </section>
 
 <!-- PRÉSTAMOS -->
@@ -613,7 +612,7 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
   <div class="flex gap-2 items-center mb-3 flex-wrap">
     <label class="font-semibold">Fecha:</label>
     <input type="date" id="fecha-pagos" onchange="renderPagos()" class="p-2 border rounded" />
-    <button onclick="document.getElementById('fecha-pagos').valueAsDate = new Date(); renderPagos();" class="bg-slate-600 text-white px-3 py-2 rounded text-sm">Hoy</button>
+    <button onclick="document.getElementById('fecha-pagos').value = hoy(); renderPagos();" class="bg-slate-600 text-white px-3 py-2 rounded text-sm">Hoy</button>
     <button onclick="abrirListadoPagos()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-2 rounded text-sm font-semibold">📋 Pegar listado de pagos</button>
     <div id="resumen-dia" class="ml-auto font-semibold text-slate-700"></div>
   </div>
@@ -645,6 +644,7 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
       <tbody id="tabla-pagos"></tbody>
     </table>
   </div>
+  <div id="cierre-caja" class="mt-6 bg-white rounded-lg shadow p-5 border-t-4 border-green-500"></div>
 </section>
 
 <!-- GASTOS -->
@@ -1514,7 +1514,8 @@ let unsubs = [];
 function fmt(n) { if (isNaN(n)) n = 0; return '$' + Math.round(n).toLocaleString('es-CO'); }
 function hoy() { const d = new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 function parseFecha(s) { if (!s) return new Date(); const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); }
-function fechaStr(d) { return d.toISOString().slice(0,10); }
+function fechaStr(d) { return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+window.hoy = hoy;
 function fechaBonita(s) { if (!s) return ''; const d = parseFecha(s); return d.toLocaleDateString('es-CO', {day:'2-digit', month:'short', year:'numeric'}); }
 function timestampBonito(ts) {
   if (!ts) return '';
@@ -1657,7 +1658,7 @@ function calcVencePreview(monto, cuotas, tipo) {
   else if (tipo === 'mensual') d.setMonth(d.getMonth() + cuotas);
   else if (tipo === 'dia') d.setDate(d.getDate() + 1);
   else d.setDate(d.getDate() + cuotas);
-  return fechaBonita(d.toISOString().slice(0,10));
+  return fechaBonita(fechaStr(d));
 }
 
 // Convierte nombre de usuario a correo ficticio para Firebase
@@ -2330,11 +2331,13 @@ function renderClientes() {
   _buscarTimer = setTimeout(_renderClientesReal, 200);
 }
 
+window.renderClientes = renderClientes;
+function sinTildes(t){ return (t==null?'':String(t)).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim(); }
 function _renderClientesReal() {
-  const q = (document.getElementById('buscar-cliente').value||'').toLowerCase();
+  const q = sinTildes(document.getElementById('buscar-cliente').value);
   const tbody = document.getElementById('tabla-clientes');
   const list = estado.clientes.filter(c =>
-    !q || (c.nombre||'').toLowerCase().includes(q) || (c.cedula||'').includes(q) || (c.telefono||'').includes(q)
+    !q || sinTildes(c.nombre).includes(q) || sinTildes(c.cedula).includes(q) || sinTildes(c.telefono).includes(q)
   ).sort((a,b)=> (a.nombre||'').localeCompare(b.nombre||''));
   if (list.length === 0) {
     tbody.innerHTML = '<tr><td colspan="5" class="p-8 text-center text-slate-400">Sin clientes</td></tr>';
@@ -2574,7 +2577,7 @@ document.getElementById('form-prestamo').addEventListener('submit', async (e) =>
     else if (tipo === 'mensual') d.setMonth(d.getMonth() + num);
     else if (tipo === 'dia') d.setDate(d.getDate() + 1);
     else d.setDate(d.getDate() + num); // diario
-    return d.toISOString().slice(0, 10);
+    return fechaStr(d);
   };
   const fechaVence = calcFechaVence(fechaDes, numCuotas, tipoCobro);
 
@@ -2614,7 +2617,7 @@ function estadoPrestamo(p) {
     const venceD = parseFecha(p.fechaVence);
     if (hoyD > venceD) {
       const hace30 = new Date(hoyD); hace30.setDate(hace30.getDate() - 30);
-      const hace30Str = hace30.toISOString().slice(0,10);
+      const hace30Str = fechaStr(hace30);
       const tienePayoReciente = cuotas.some(c =>
         (c.estado==='pagado'||c.estado==='parcial') && c.fechaPago && c.fechaPago >= hace30Str
       );
@@ -2965,7 +2968,7 @@ document.getElementById('form-editar-prestamo').addEventListener('submit', async
   if (tipoCobro === 'semanal') dVence.setDate(dVence.getDate() + numCuotas * 7);
   else if (tipoCobro === 'quincenal') dVence.setDate(dVence.getDate() + numCuotas * 15);
   else dVence.setDate(dVence.getDate() + numCuotas);
-  const fechaVence = dVence.toISOString().slice(0,10);
+  const fechaVence = fechaStr(dVence);
   try {
     await updateDoc(doc(dbFS, 'prestamos', id), {
       monto, interes, totalAPagar, cuotaDiaria, numCuotas, tipoCobro, fechaDesembolso, fechaVence, notas
@@ -3193,7 +3196,7 @@ window.confirmarRenovacion = async function() {
   if (tipoCobro === 'semanal') dVence.setDate(dVence.getDate() + numCuotas*7);
   else if (tipoCobro === 'quincenal') dVence.setDate(dVence.getDate() + numCuotas*15);
   else dVence.setDate(dVence.getDate() + numCuotas);
-  const fechaVence = dVence.toISOString().slice(0,10);
+  const fechaVence = fechaStr(dVence);
   const cuotas = tipoCobro === 'semanal' ? generarCuotasSemanales(fechaDes, cuotaD, numCuotas)
                : tipoCobro === 'quincenal' ? generarCuotasQuincenales(fechaDes, cuotaD, numCuotas)
                : generarCuotas(fechaDes, cuotaD, numCuotas);
@@ -3347,7 +3350,7 @@ window.confirmarFusion = async function() {
     if (tipoCobro === 'semanal') dVence.setDate(dVence.getDate() + numCuotas*7);
     else if (tipoCobro === 'quincenal') dVence.setDate(dVence.getDate() + numCuotas*15);
     else dVence.setDate(dVence.getDate() + numCuotas);
-    const fechaVence = dVence.toISOString().slice(0,10);
+    const fechaVence = fechaStr(dVence);
     const cuotasNuevas = tipoCobro === 'semanal' ? generarCuotasSemanales(fechaDes, cuotaD, numCuotas)
                        : tipoCobro === 'quincenal' ? generarCuotasQuincenales(fechaDes, cuotaD, numCuotas)
                        : generarCuotas(fechaDes, cuotaD, numCuotas);
@@ -3394,7 +3397,7 @@ window.actualizarFechasVencimiento = async function() {
     if (p.tipoCobro === 'semanal') d.setDate(d.getDate() + p.numCuotas * 7);
     else if (p.tipoCobro === 'quincenal') d.setDate(d.getDate() + p.numCuotas * 15);
     else d.setDate(d.getDate() + p.numCuotas);
-    const fechaVence = d.toISOString().slice(0,10);
+    const fechaVence = fechaStr(d);
     try {
       await updateDoc(doc(dbFS, 'prestamos', p.id), { fechaVence });
       ok++;
@@ -3562,7 +3565,7 @@ window.abrirPago = function(prestamoId, numCuota) {
   document.getElementById('pago-estado').value = c.estado === 'pendiente' ? 'pagado' : c.estado;
   document.getElementById('pago-monto').value = c.montoPagado || '';
   document.getElementById('pago-nota').value = c.nota || '';
-  document.getElementById('pago-fecha').value = c.fechaPago || hoy();
+  document.getElementById('pago-fecha').value = c.fechaPago || document.getElementById('fecha-pagos')?.value || hoy();
   // Mostrar hint con cuota sugerida
   const hint = document.getElementById('pago-monto-hint');
   if (hint) hint.textContent = `Cuota sugerida: ${fmt(c.monto)} — puedes cambiar el valor si el cliente pagó más o menos`;
@@ -3659,7 +3662,12 @@ function leerFechaTitulo(linea) {
   const m=t.match(/^(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)?[\s,]*(\d{1,2})\s*(?:de\s+)?[-\/.\s]\s*(?:de\s+)?([a-z]+|\d{1,2})(?:\s*(?:de\s+)?[-\/.\s]\s*(\d{2,4}))?\s*$/);
   if(!m) return null;
   const dia=parseInt(m[1]);
-  const mes=/^\d+$/.test(m[2])?parseInt(m[2]):MESES_LISTADO[m[2]];
+  const mesNum=/^\d+$/.test(m[2]);
+  // Evita leer una línea de pago como fecha (ej. "3. Abril 50" quedaba como 3 de abril de 2050).
+  // Mes en número: solo con / - . entre día y mes (ej. 22/12). Año de 2 cifras: solo pegado con / - . (ej. 18-feb-26).
+  if(mesNum && !/^(?:[a-z]+)?[\s,]*\d{1,2}\s*[-\/.]/.test(t)) return null;
+  if(m[3] && m[3].length===2 && !/[-\/.]\s*\d{2}\s*$/.test(t)) return null;
+  const mes=mesNum?parseInt(m[2]):MESES_LISTADO[m[2]];
   if(!mes||dia<1||dia>31||mes>12) return null;
   const hoyS=hoy(); let anio=m[3]?parseInt(m[3]):parseInt(hoyS.slice(0,4));
   if(anio<100) anio+=2000;
@@ -4063,6 +4071,7 @@ window.eliminarGasto = async function(id) {
 
 function nombreTipo(t) { return {gasto:'💸 Gasto', retiro:'🏦 Retiro', ingreso:'💰 Ingreso', capital:'📥 Aporte'}[t]||t; }
 
+window.renderGastos = function(){ return renderGastos(); };
 function renderGastos() {
   const mes = document.getElementById('mes-gastos').value || hoy().slice(0,7);
   const tbody = document.getElementById('tabla-gastos');
@@ -4102,7 +4111,7 @@ function renderGastos() {
 // ============================================================
 function renderDashboard() {
   const hoyStr = hoy();
-  const semanaInicio = (() => { const d = new Date(); d.setDate(d.getDate() - d.getDay() + 1); return d.toISOString().slice(0,10); })();
+  const semanaInicio = (() => { const d = new Date(); d.setDate(d.getDate() - (d.getDay()===0 ? 6 : d.getDay()-1)); return fechaStr(d); })();
   const mesAct = hoy().slice(0,7);
 
   let cap=0, enCalle=0, recupTotal=0, recupHoy=0, recupSemana=0, recupMes=0;
@@ -4256,8 +4265,8 @@ function renderDashboard() {
   const offsetLunes = diaSem === 0 ? -6 : 1 - diaSem; // mover hasta el lunes
   const inicioSem = new Date(hoyObj); inicioSem.setDate(hoyObj.getDate() + offsetLunes); inicioSem.setHours(0,0,0,0);
   const finSem = new Date(inicioSem); finSem.setDate(inicioSem.getDate() + 6); finSem.setHours(23,59,59,999);
-  const inicioSemStr = inicioSem.toISOString().slice(0,10);
-  const finSemStr = finSem.toISOString().slice(0,10);
+  const inicioSemStr = fechaStr(inicioSem);
+  const finSemStr = fechaStr(finSem);
 
   let prestSem = 0, numPrestSem = 0, cobSem = 0, numCuotasSem = 0;
   estado.prestamos.forEach(p => {
@@ -4635,7 +4644,7 @@ window.exportarExcel = async function() {
     } catch(e) { console.error('Error auditoría:', e); }
 
     // Generar archivo
-    const fecha = new Date().toISOString().slice(0,10);
+    const fecha = hoy();
     const nombre = `InversionesYM_Respaldo_${fecha}.xlsx`;
     XLSX.writeFile(wb, nombre);
     await auditar('exportar_excel', `Archivo: ${nombre}`);
@@ -4645,9 +4654,25 @@ window.exportarExcel = async function() {
   }
 };
 
+// Al volver a la app (como WhatsApp): poner la fecha de hoy si cambió el día y refrescar la pantalla
+let _diaApp = hoy();
+function alVolverALaApp() {
+  if (document.visibilityState && document.visibilityState !== 'visible') return;
+  const h = hoy();
+  if (h !== _diaApp) {
+    const fp = document.getElementById('fecha-pagos');
+    if (fp && (!fp.value || fp.value === _diaApp)) fp.value = h;
+    _diaApp = h;
+  }
+  if (estado.user) refreshUI();
+}
+document.addEventListener('visibilitychange', alVolverALaApp);
+window.addEventListener('focus', alVolverALaApp);
+window.actualizarPantalla = function() { alVolverALaApp(); };
+
 // Inicializar valores por defecto
 document.getElementById('mes-gastos').value = hoy().slice(0,7);
-document.getElementById('fecha-pagos').valueAsDate = new Date();
+document.getElementById('fecha-pagos').value = hoy();
 </script>
 <script>
 // ============================================================
